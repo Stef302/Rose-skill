@@ -1,6 +1,6 @@
 ---
 name: Rose
-description: Écrire, corriger et faire tourner des programmes dans le langage Rose (langage compilé en français — entiers exacts illimités, rationnels, complexes, constantes irrationnelles π/e/φ, LaTeX automatique, JIT Cranelift, AOT LLVM ORC, WASM). Utiliser ce skill dès qu'il s'agit de coder en Rose (.rose), d'utiliser la CLI rose (run/latex/comp/orc/link/info), ou de développer dans le dépôt ROSE.
+description: Écrire, corriger et faire tourner des programmes dans le langage Rose 0.1.97 (français, arithmétique exacte, calcul formel multi-variables >>~, JIT, AOT, WASM, Android, extension VS Code, compilation Rose/C0 auto-hébergée). Utiliser ce skill dès qu'il s'agit de coder en Rose (.rose), d'utiliser la CLI rose, de travailler sur l'app Android, l'extension VS Code ou le dépôt ROSE.
 metadata:
   opencode/autoinvoke: true
 ---
@@ -19,6 +19,35 @@ Avant d'écrire du Rose, lis la référence complète :
   installation.
 
 L'exemple vivant de toute la syntaxe : `rose/exemples/tour.rose`.
+
+## État courant — 0.1.97 (constat daté du 30/11/2026)
+
+- **Version unique** : sources, WASM, APK Android, extension VS Code et exes
+  Windows sont en **0.1.97**. Aucune mention de 0.1.73 ne doit subsister
+  dans un produit livré.
+- **Calcul formel multi-variables** (Rose et WASM) :
+  - `>>~ 3x + 2y - x` → `2x + 2y` : chaque lettre garde son identité ;
+  - `>>~ y 3y - 7y` → `-4y` : canonisation sur une variable ;
+  - `>>~* EXPR` : repli automatique désactivé (erreur explicite si aucune
+    variable) ; `>>~* y EXPR` : strict.
+  - `>>~ 3x - 7x` → `-4x` reste inchangé. `simplifier(...)` et
+    `formel_canoniser(e, variable)` existent dans le moteur complet.
+- **Self-host : partiel, ne pas survendre.** Le moteur ELF/PE et les 5 artefacts
+  Windows sont produits par Rose/C0 sans cargo. En revanche le WASM livré est
+  encore généré via le binaire de référence, la transpilation JS de l'app
+  Android aussi, et le bootstrap de C0 a nécessité un oracle. Voir
+  `rose/docs/COMPILATION_GOULOTS.md` et `rose/docs/WASM_SELFHOST.md`.
+- **Pas de HIR/MIR nommés comme tels.** La chaîne est tokens → AST → **RIR**
+  (`rose rir`) → IR machine NU (`compilateur/abaisser_nu.rose`) → émetteurs
+  ELF/PE/WASM/JS/C/C++. Le JIT Cranelift a sa propre IR côté Rust, pas une IR Rose.
+- **IA** : `briques/ia/llm_mini.rose` (attention causale, 57 tests) et
+  `briques/ia/llm_mots.rose` (modèle génératif de caractères, plongements
+  appris, 76 tests), `scripts/parler-llm.sh`. Ce sont des explorations, pas
+  des LLM fonctionnels ; aucun poids externe.
+- **Android** : `android/` (WebView + WASM, build sans Gradle), palette rouge
+  vif + lime, mise à jour WASM vérifiée par SHA-256, multifichier, `input()`.
+- **Compilation** : goulot mesuré sur `moteur.elf rir moteur_complet.rose`
+  (~24 min) ; cache ELF/RIR par empreinte source dans `scripts/build-sans-cargo.sh`.
 
 ## Règle d'or : vérifier avec le moteur
 
@@ -68,16 +97,101 @@ pas rustc.
 
 ## Formules LaTeX (comportement de sortie)
 
-Chaque `>> expr` affiche `formule_latex   résultat` (JIT et interprète, à
-l'octet près) :
+⚠⚠ **Depuis le 16/11 : la sortie d'exécution est la VALEUR SEULE.** Les
+formules LaTeX ne sont plus imprimées devant chaque affichage — l'utilisateur
+l'a demandé explicitement (« le tout est affiché en LaTeX à part pour la
+commande faite pour ça »). Le LaTeX se demande par `rose latex` ou par les
+lignes marquées `%%`.
 
 ```
->> 3 + 4i      →  3 + 4\mathrm{i}   5
->> modulus($z) →  \left|z\right|   5
->> pi          →  π = 4\cdot\arctan(1/5) - \arctan(1/239)   π ≈ 3.14159…
+>> n!            →  3628800
+>> 1/3           →  0.[3]
+>> 2^10          →  1024
+>> 3 + 4i        →  5
+>> pi            →  π = 4\cdot\arctan(1/5) - \arctan(1/239)   π ≈ 3.14159…
 ```
 
-`rose latex prog.rose` rend le programme entier. Signature typée →
+⚠ **SEULE exception** : les CONSTANTES IRRATIONNELLES `pi`, `phi`, `e`
+écrivent leur formule exacte sur la ligne **précédente** (une ligne de
+LaTeX, comme une ligne `%%`), puis leur valeur approchée :
+
+```
+>> phi
+φ = \frac{1 + \sqrt{5}}{2}
+φ ≈ 1.61803398874989484820
+```
+
+⚠ Ces deux lignes (formule puis valeur approchée) sont la forme choisie par
+le langage pour les constantes : elles sont identiques dans l'interpréteur,
+le JIT et l'AOT.
+
+⚠⚠⚠ LE MOTEUR C++ (`rose-cpp/`) EST OBSOLÈTE : ce n'est PLUS la référence.
+La référence, c'est le langage Rose (ces règles) et les dorés de
+`rose-cpp/tests/dorés/` (valeurs attendues). Ne JAMAIS écrire « parité avec
+le moteur C++ » ni « miroir du C++ » : c'est la RÈGLE DU LANGAGE qui compte.
+
+⚠ `latex::formule_composee` rend **`false` pour toute expression**
+(deuxième demande utilisateur : « plus nécessaire de tout en latex même
+constantes »). Le prédicat est partagé par l'interpréteur ET le JIT.
+⚠⚠ **NE PAS ré-introduire de formule dans `run::afficher_formule` ni dans
+`jit.rs` (rose_affiche_prefixe)** : le LaTeX se lit par `rose latex` ou par
+les lignes `%%` (`rose latex prog.rose --lignes`).
+
+⚠⚠ `rose prog.rose` ne doit PAS renommer la console : `console_win::preparer`
+ne pose le titre (et l'icône) QUE dans une console éphémère
+(`console_ephemere()` = un seul PID rattaché). Sinon Windows Terminal
+renommait l'onglet PowerShell en « Rose … » — mesuré chez l'utilisateur.
+
+⚠⚠ Mesurer une lenteur : `rose debug-lenteur [-n N] [prog.rose]` ventile
+lancement / analyse / exécution (médiane). `ROSE_TIMING=1` donne la
+ventilation interne (`entree_main`, `console`, `pret`, `post_spawn`).
+⚠ PowerShell n'accepte pas `VAR=valeur cmd` : `$env:ROSE_TIMING=1; rose …`
+(cmd : `set ROSE_TIMING=1 && rose …`).
+
+⚠⚠ TERMIAL — DEUX NOTIONS, DEUX NOTATIONS (demande utilisateur du 16/11 :
+« plutôt l'inverse, 38? pour classique ») :
+- `n?` / `termial(n)` / `triangulaire(n)` / `termial_classique(n)` = termial
+  CLASSIQUE n(n+1)/2 (A000217) : `38?` = 741, `5?` = 15 ;
+- `terminal(n)` / `termial_kurepa(n)` / `kurepa(n)` = termial de KUREPA,
+  somme des factorielles (A003422) : `terminal(38)` = 53716900122032848899…314.
+⚠ `terminal(n)` GARDE Kurepa (compatibilité) ; ne pas l'inverser.
+⚠ Le bench `bench/suite/factorielles.rose` mesure KUREPA via `terminal(n)`
+  (k==6), pas `n?` (qui rend un nombre de 3 chiffres à n=5000).
+
+⚠⚠ MARQUEUR LATEX = `%%` EN DÉBUT DE LIGNE, pas `$…$` : `$x$` seul est lu
+comme du code Rose (variable). Vérifier le rendu SANS LaTeX installé :
+`rose latex prog.rose --apercu` (ou `--lignes --apercu`) → `apercu_latex.rs`
+traduit en Unicode (`\frac` → `1/3`, `\sqrt` → `√`, `Σ[k=1…n]`,
+exposants `²`/`¹⁰⁰`) ; une commande inconnue s'affiche entre `« »`.
+
+⚠⚠⚠ PIÈGES DE PERF MESURÉS (16/11) — à ne pas ré-introduire :
+1. **Le corps d'une fonction ne doit JAMAIS être cloné à l'appel.** Un
+   `sig.corps.clone()` (ou `signatures.get(nom).cloned()`) recopie TOUT l'AST
+   à chaque appel : `it(10000)` débordait la pile. Emprunter via un pointeur
+   brut (`*const Signature`) pour ne pas emprunter `self.prog` pendant
+   `&mut self`.
+2. **La conversion des arguments doit venir APRÈS le test JIT.** `convertir`
+   vers `Entier` fait `vers_z` = une copie BigInt + une allocation par
+   argument ; l'ancien ordre payait cela même pour les fonctions compilées.
+3. **Le repli de constantes transforme « 0 + n » en `LitComplexe 0+1i`.**
+   Ce 0+1i n'est PAS l'imaginaire : `bloc_compilable` refusait tout corps
+   avec `retour 0+1i`, ce qui éjectait `fn f(n) { si (n<2) { retour n } … }`
+   du JIT (fib(32) : 120 ms → 38 ms après correction). La porte est
+   `i_est_compteur()` : si aucune variable `i` n'existe, c'est la variable
+   repliée.
+4. **Les « si » ne doivent pas être récursifs dans `exec_bloc_retour`** :
+   chaque niveau d'exécution ajoutait un cadre Rust. Déroulés, un « si »
+   imbriqué ne coûte que son niveau d'IMBRICATION.
+5. **Pile du fil d'exécution = 512 Mo** (et non 8 Mo), pas 8 Mo.
+   `ROSE_PROFIL_PILE=1` donne la profondeur max d'`eval` ;
+   `ROSE_PROFIL_JIT=1` le temps total passé dans le code natif.
+
+⚠⚠ Console éphémère : `attendre_fermeture()` ne pose PAS la question quand
+l'entrée n'est pas un terminal (`GetConsoleMode` = 0). Sinon un programme
+lancé avec `Stdio::null()` restait bloqué sur « Appuyez sur Entrée ».
+
+`rose latex prog.rose` rend le programme entier (c'est là qu'on lit le
+LaTeX : `\operatorname{afficher}(n!)`, `\frac{1}{3}`, `2^{10}`…). Signature typée →
 `\operatorname{fib}(n \in \mathbb{Z}) \to \mathbb{Z}` ; signature allégée →
 `\operatorname{carre}(x)` (pas de `∈ ?` ni de `→ ?` parasites).
 
@@ -234,17 +348,23 @@ l'utilisateur web)
 | Écriture | Sens | Sortie |
 |---|---|---|
 | `n!` | factorielle exacte (multi-cœur, facteurs premiers) | entier |
+| `n!!` `n!!!` `n!!!!` | **multifactorielle** d'ordre k (k = nb de `!`) : `7!!` → **105** (PAS `(7!)!`) | entier |
+| `!n` | **sous-factorielle** (dérangements, A000166) : `!5` → 44 (≠ Kurepa, qui est `n?`) | entier |
 | `n#` | **primorielle** : produit des premiers ≤ n (`10#` → 210) | entier |
 | `n?` | **terminal** : somme des factorielles 1!+…+n! (`5?` → 154) | entier |
 | `n$` | **super-factorielle** : produit 1!·2!·…·n! (`3$` → 12) | entier |
 | `rapide(n)` / `factorielle_rapide(n)` | factorielle, voie rapide — `1000000!` en ~0,9 s | entier |
-| `approx(n)` | Stirling complet, série `1/12n − 1/360n³ + 1/1260n⁵` | chaîne `{:.6}e{}` |
+| `approx(n)` | **Stirling** (approximatif, O(1)) : `approx(100)` → `9.332622e157` — ⚠ PAS exact (100! a 158 chiffres) | chaîne `{:.6}e{}` |
 | `primorielle(n)` / `terminal(n)` / `super_factorielle(n)` | alias fonctions de `n#` / `n?` / `n$` | entier |
+| `multifactorielle(n, k)` | alias de `n!!` (k=2), `n!!!` (k=3)… quand k est calculé | entier |
+| `sous_factorielle(n)` / `derangement(n)` | alias de `!n` | entier |
 | `view(x)` | visionneuse paginée façon nano (Espace / b / q) | — |
 | `type(x)` | nom du type (`entier`, `rationnel`, …) | chaine |
 
-Les opérateurs analogues `!!` / `!?` sont RETIRÉS (reportés) : `!` reste la
-seule factorielle postfixe. Lexage des nouveaux postfixes (front.rs) :
+⚠ Cette note disait « `!!` / `!?` sont RETIRÉS » : c'est PÉRIMÉ. `!!`,
+`!!!`… sont désormais les multifactorielles, et `!n` en préfixe est la
+sous-factorielle (voir la section « Factorielles étendues » plus bas).
+Lexage des postfixes (front.rs) :
 - `#` est la primorielle s'il suit immédiatement un caractère non-blanc ;
   en début de ligne ou après un blanc il reste le commentaire ;
 - `?` est le terminal SAUF en début d'instruction suivi de `(` à blanc près
@@ -384,10 +504,19 @@ clone QUE le pointeur — utiliser `clone_val()` sinon double-free/segfault.
   s'affichait en CYAN `0x32CD9A` (mesuré). Toujours passer par
   `argb_depuis_colorref()`.
 - `GdipDeleteImage` n'existe pas : c'est `GdipDisposeImage`.
-- `AlphaBlend` sur un DC mémoire ne rend RIEN : la rose n'apparaissait pas
-  (ni barre de titre, ni panneau). Utiliser GDI+
-  (`GdipCreateBitmapFromScan0` + `GdipDrawImageRectI`), qui gère l'alpha et
-  la mise à l'échelle.
+- ⚠⚠ **CORRECTION : la rose se dessine en GDI pur (`CreateDIBSection` +
+  `AlphaBlend`), PAS en GDI+.** L'ancienne note affirmait l'inverse ; elle
+  était fausse. `GdipCreateBitmapFromScan0` avec un `scan0` pointant sur un
+  `Vec` Rust laisse GDI+ référencer — voire libérer — un tampon qui nous
+  appartient : double libération à la destruction du `Vec`, donc CRASH de
+  l'installeur pendant le dessin. C'est une des causes du symptôme « fenêtre
+  avec ses seules bordures ».
+  Le chemin qui marche : DIB 32 bits top-down (`biHeight` négatif), pixels
+  BGRA **prémultipliés** (`c = c * a / 255`), puis `AlphaBlend` avec
+  `AC_SRC_ALPHA` (blend_op 0, blend_flags 0, constant_alpha 255,
+  alpha_format 1) depuis un DC mémoire.
+- GDI+ ne sert QUE pour les FORMES (cercles, coins arrondis, anticrénelage),
+  où aucun tampon n'est partagé — et chaque appel doit avoir son repli GDI.
 
 ## Shell : un LANCEUR, pas une copie du moteur
 
@@ -436,6 +565,375 @@ clone QUE le pointeur — utiliser `clone_val()` sinon double-free/segfault.
 - **`.gitignore` : `bin/` sans ancre** correspondait à `rose/src/bin/` :
   `rose-aot.rs` et `rose-shell.rs` n'ont jamais été versionnés, et un clone
   neuf de `main` ne compilait pas. La règle doit être `/bin/`.
+
+## Fenêtre de l'installeur « transparente » puis qui disparaît — les 6 causes
+
+Symptôme mesuré : « la fenêtre s'ouvre avec ses seules BORDURES, sans
+intérieur, puis disparaît au bout d'un moment ». Ce n'était PAS un bug de
+ressources : six défauts cumulés, tous dans `setup_gui.rs`.
+
+1. **`WM_PAINT` appelait `dessiner` SANS isolation.** Une panique (indice hors
+   bornes, allocation) déroulait la pile du fil de messages : le processus
+   mourait pendant le premier repeint. Windows avait déjà créé la fenêtre → on
+   n'en voyait que le cadre, puis elle disparaissait avec le processus.
+   Correction : `std::panic::catch_unwind` AUTOUR de `dessiner` **et** dans le
+   gestionnaire `WM_PAINT` (double ceinture).
+2. **`BeginPaint` sans `EndPaint` en cas de panique.** Le DC de mise à jour
+   restait verrouillé : toutes les invalidations suivantes étaient ignorées, la
+   fenêtre ne se repeignait plus JAMAIS. `EndPaint` doit être appelé
+   INCONDITIONNELLEMENT (le tracé détaillé est dans une fonction séparée).
+3. **Tout le tracé passait par un DC mémoire** copié à la fin : un plantage en
+   route laissait l'écran VIDE, même sans fond. On peint le FOND sur `dc_ecran`
+   AVANT toute décoration.
+4. **`GetMessageW` rend -1 en cas d'erreur** ; la boucle `while … > 0` sortait
+   sans diagnostic et le processus se terminait proprement → « disparaît ».
+   Distinguer 0 (`WM_QUIT`) de -1 (erreur) ; en cas d'erreur, journaliser et
+   laisser la fenêtre ouverte. Utiliser aussi `SW_SHOWNORMAL` (1), pas
+   `SW_SHOW` (5), et `SetForegroundWindow` : sinon la fenêtre s'ouvre DERRIÈRE.
+5. **`ZONES_TITRE` vide au premier `WM_NCHITTEST`** (`[0,0,0]`) : `zone_titre`
+   rendait 3 = FERMER pour TOUTE la barre de titre. Un simple clic dans la
+   barre fermait l'installeur. Les zones doivent être recalculées si elles ne
+   sont pas cohérentes avec la largeur courante.
+6. **`WM_LBUTTONUP` en zone de déplacement tombait dans `_ => {}`** puis testait
+   les zones du pied de page : un clic sur la barre de titre pouvait déclencher
+   « Annuler » (fermeture). `zone_titre == 0` doit sortir immédiatement.
+
+Gardes-fous vérifiés statiquement par `verifier-res.py` (10 motifs exigés dans
+le source). Sous Linux la fenêtre ne peut pas être exécutée : c'est le SEUL
+contrôle possible, avec `previsualiser.py`.
+
+## Contenu de la fenêtre invisible : hauteurs de cartes écrites en dur
+
+- Les cartes avaient des hauteurs CONSTANTES sur la grille 1120 × 780
+  (`s(150)`, `s(186)`, licence = tout l'espace restant). Dès que la fenêtre
+  était plus petite, la carte était plus basse que son texte et `DrawText`
+  n'en dessinait que la première ligne — la fenêtre paraissait VIDE.
+- Règle : la hauteur d'une carte suit son TEXTE MESURÉ (`mesurer_texte` +
+  `paint::hauteur_texte` + `paint::hauteur_carte`). `paint.rs` est un module
+  PUR, testé sous Linux — c'est le seul moyen de vérifier ces calculs sans
+  Windows.
+- `points_ecrits` a un plancher de **13 px** (et non 9) : à 9 pt sur une
+  fenêtre réduite, la police tombait à 9 px, illisible.
+- Ajouter `DT_END_ELLIPSIS` (0x8000) partout où le texte peut dépasser :
+  `DrawText` TRONQUE net sinon, sans « … ».
+- `CreateFontW` peut rendre NULL : `SelectObject(dc, NULL)` renvoie NULL et
+  `DrawTextW` dessine avec la police de stock (textes GÉANTS qui recouvrent
+  tout). Toujours tester `creer_police()` avant de dessiner.
+- Le repli GDI de `cercle` et `arrondi` ne doit JAMAIS être sauté : sans lui,
+  les pastilles, les cartes et les boutons sont ABSENTS quand GDI+ ne
+  s'initialise pas.
+
+## Logo de l'installeur : la bande de fond semi-opaque
+
+- `logo-rose.png` a un fond sombre dont l'**alpha varie de 0 à ~165** (ce n'est
+  PAS du noir pur). L'ancien `embed-assets.py` ne rendait transparents que les
+  pixels dont les trois canaux étaient sous 40, SANS regarder l'alpha : une
+  bande de fond semi-opaque subsistait autour de la rose.
+- La boîte englobante « alpha > 8 » englobait alors TOUT le visuel
+  (273..1126 × 62..902) au lieu de la fleur (424..951 × 230..902), et la rose
+  était collée au coin d'un carré presque transparent → logo invisible.
+- Critère correct : transparent si `alpha <= 8` **ou** si le pixel est sombre.
+- **PAS de canevas carré** : la rose avec sa tige fait **138 × 172**. La
+  centrer sur un carré ajoutait deux bandes transparentes et le logo
+  n'occupait qu'une fraction de la place prévue. Garder les proportions et
+  mettre à l'échelle sur le plus grand côté (`dessiner_rose` fait de même).
+- Tests dans `png.rs` : dimensions (138, 172), marges ≤ 4 px, et
+  `sombres_opaques == 0` (aucun pixel noir opaque = bande nettoyée).
+
+## Glyphes absents : carrés vides au lieu du texte
+
+- `⚿` (U+26BF) n'existe dans AUCUNE police Windows courante : le badge
+  « MODE UTILISATEUR » sortait avec un carré vide. Kare ne couvre pas `✓`
+  non plus.
+- `GetGlyphIndicesW` rend `GDI_ERROR` (0xFFFFFFFF) pour un caractère non
+  couvert : `famille_couvre()` teste chaque caractère et retombe sur Segoe UI.
+- Ne jamais supposer qu'`AddFontMemResourceEx` a réussi : `kare_disponible()`
+  demande à GDI le glyphe réel de « R » ; sinon tout retombe sur Segoe UI
+  (au lieu d'un « ROSE » en Segoe sans que personne ne le remarque).
+
+## Factorielles étendues : multifactorielles et sous-factorielle
+
+- **`n!!` n'est PAS `(n!)!`.** C'est la **multifactorielle** d'ordre k (k =
+  nombre de `!`) : `n!⁽ᵏ⁾ = ∏_{i=0}^{⌊(n−1)/k⌋} (n − i·k)`.
+  `7!!` = 7·5·3·1 = **105**, alors que `(7!)!` = 5040! = 16 686 chiffres.
+  Valeurs : `8!!`=384, `8!!!`=80, `9!!!`=162, `11!!!!`=231, `0!!`=`1!!`=1.
+- **Le lexer doit compter les `!` consécutifs en UN token** (`Tk::MultiFacto(k)`).
+  L'ancien code émettait deux `Tk::Bang` et le parser appliquait la
+  factorielle deux fois — c'est exactement le piège de la notation.
+- **`!n` préfixe = SOUS-FACTORIELLE** (dérangements, A000166) :
+  `!0`=1, `!1`=0, `!2`=1, `!3`=2, `!4`=9, `!5`=44. Récurrence
+  `!n = n·!(n−1) + (−1)^n`.
+- ⚠⚠ **`!n` est AMBIGU en mathématiques** : ce symbole désigne aussi la
+  **factorielle gauche de Kurepa** (A003422 : 0, 1, 2, 4, 10, 34, 154…), qui
+  vaut `∑_{k=0}^{n−1} k!`. Rose réserve `!n` aux dérangements et garde
+  `n?` (terminal) pour Kurepa — les deux sont donc accessibles sans
+  ambiguïté. Ne pas « corriger » `!n` en Kurepa : cela casserait `n?`.
+- **La décision postfixe/préfixe se prend sur le DERNIER TOKEN ÉMIS**, jamais
+  sur le caractère précédent. Mesuré : `5 !` (blanc avant `!`) était lu comme
+  préfixe, le `!` attendait un opérande et avalait la ligne suivante
+  (« Attente d'une expression, trouvé '>>' »).
+- `terminal` (`n?`) était typé `Dyn` **même sur un entier** : `f(0?)` était
+  refusé (« Argument de f : ? reçu, entier attendu »). Le type suit
+  maintenant l'opérande : entier → `Entier`, sinon `Dyn`.
+- Fonctions nommées : `multifactorielle(n, k)` et `sous_factorielle(n)` /
+  `derangement(n)` — utiles quand k est calculé.
+- Bench et vérification : `bench/suite/factorielles.rose` (temps + nombre de
+  chiffres, sans imprimer les valeurs) et
+  `bench/suite/verifier_factorielles.rose` (58 comparaisons à des constantes
+  OEIS). ⚠ `n$` explose (∏k! ≈ n!^(n+1)/2) : à N=5000 elle fait 38 millions
+  de chiffres en ~15 s ; à N=20000 le bench dépasse plusieurs minutes. Elle
+  est donc mesurée sur un N séparé, plus petit.
+
+## Trois factorielles : exacte, approximative, « rapide »
+
+Ne pas confondre — c'est une source d'erreur classique :
+
+| Écriture | Résultat | Coût | Usage |
+|---|---|---|---|
+| `n!` | entier **exact**, tous les chiffres | arbre de produit, O(n log²n) | résultat final |
+| `factorial_approx(n)` (`approx`) | `"m.eE"` — **Stirling** √(2πn)(n/e)^n + série asymptotique `1/(12n) − 1/(360n³) + 1/(1260n⁵)` | O(1) | **taille** seulement (`100000!` ≈ `2.824229e456573`) |
+| `factorielle_rapide(n)` (`rapide`, `factorial_rapide`) | entier exact, même moteur crible+arbre | = `n!` | alias explicite |
+
+- ⚠ `factorial_approx` **n'est pas exact** : `factorial_approx(100)` =
+  `9.332622e157` (14 caractères) alors que `100!` a **158 chiffres**. Un test
+  le vérifie (`interp::tests::factorial_approx_n_est_pas_le_nombre_exact`).
+- `factorial_approx(0)` et `(1)` rendent `"1"`, pas `"1.000000e0"`.
+
+## Rose N'UTILISE PAS GMP — ce qui la rend rapide
+
+⚠⚠ **Rose ne dépend jamais de GMP.** Tout est en Rust pur avec `num-bigint`.
+GMP sert UNIQUEMENT de référence de comparaison dans `bench/suite/fact_gmp.c`
+et `bench/suite/fact_rs.rs` (rug).
+
+| Optimisation | Gain mesuré |
+|---|---|
+| Suppression des clones d'opérandes | `n!` 41 → 25 ms |
+| Seuil de parallélisation de l'arbre (500 000 bits) | `n#` 2 → 1 ms |
+| **NTT à 2 modules de 62 bits** (> 16,4 M bits) | `1 000 000!` 3 797 → **906 ms** |
+
+⚠⚠⚠ **LE FAIT QUI CHANGE TOUT** : `num-bigint` fait DÉJÀ école → Half-Karatsuba
+→ Karatsuba (≤256 limbs) → **Toom-3 en place**. Un Toom-3 maison est inutile
+(4× plus lent que le sien). Ce qui lui manque est la **FFT**.
+
+- **Seuil NTT : 16 384 000 bits (512 000 limbs).** ⚠ La bascule ISOLÉE est à
+  256 000 limbs, mais dans un ARBRE de produit le seuil 8,19 M bits rendait
+  `1 000 000!` PLUS LENT (1074 ms contre 913). Toujours mesurer sur l'arbre réel.
+- **2 modules de 62 bits, pas 3 de 30** : mesuré 1,6× plus rapide
+  (498 ms contre 790 à 512 000 limbs). Modules vérifiés premiers, racines
+  testées : `(2850325311931809793, 5)` et `(3874380531890126849, 3)`.
+- ⚠ **Racine primitive à VÉRIFIER** : `(2013265921, 5)` est faux
+  (`5^((m−1)/2) ≡ 1`), il faut 31. Tester `g^((m−1)/2) ≡ −1`.
+- ⚠ **Toom-3 degré 4** : les 4 points {0,1,−1,2} ne déterminent qu'un degré
+  ≤ 3 ; retirer `w4·x⁴`, interpoler, puis le rajouter.
+- ⚠ **2-adicité** : pour une NTT de longueur 2^k, il faut `m−1 ≡ 0 mod 2^k`.
+  `2^61−1` a une 2-adicité de 1 → INUTILISABLE (piège classique).
+
+### Pièges Windows — icônes et PATH (mesurés le 16/11)
+
+**Icônes : ⚠⚠⚠ DEUX fichiers `rose.ico` DIFFÉRENTS (vérifié visuellement).**
+- `rose/rose.ico` (6 tailles, **64 700 o**, md5 `2ea01977…`) = **LA ROSE
+  SEULE** (low-poly, rouge, tige verte). C'est le LOGO DE BASE.
+- `installateur/assets/rose.ico` (6 tailles, **112 510 o**, md5
+  `306732b5…`) = **UN DOCUMENT « .ROSE »**. C'est le TYPE DE FICHIER.
+
+Rôles :
+- `rose/rose.ico` → **rose.exe** (moteur) ET `rose_app.ico` dans `bin\`
+  (raccourcis, profil Windows Terminal).
+- `installateur/assets/rose.ico` → `rose.ico` dans `bin\` (type `.rose`).
+- `rose_shell.ico` (7 tailles, 113 565 o, fenêtre de terminal) →
+  **rose-shell.exe** uniquement.
+- `rose_setup.ico` → **rose-setup.exe** (la boîte d'installation).
+
+⚠⚠ ERREUR À NE PAS REFAIRE : j'ai posé une copie `rose_base.ico` de
+`installateur/assets/rose.ico` sur `rose.exe` — donc le DOCUMENT sur le
+moteur, deux fois faux. `rose_base.ico` est supprimé.
+
+Vérification : `llvm-readobj --coff-resources <f>.res` → `rose.res` = 6
+icônes de **691/1908/3547/5647/16423/36382 o** (tailles de `rose/rose.ico`) ;
+`rose-shell.res` = 7. Dans `rose-setup.res`, RCDATA **6 = 112 510 o**
+(document) et **7 = 64 700 o** (la rose) — s'ils sont égaux, c'est faux.
+
+⚠ `build.rs` doit déclarer `rerun-if-changed` sur les `.ico` : sans cela,
+remplacer une icône ne reconstruit PAS le `.res` (cache périmé mesuré).
+
+**`rose-aot` : PAS un binaire d'installation.** C'est le helper LLVM
+(~libLLVM) que `rose.exe` télécharge à la demande dans `~/.cache/rose`
+(`auto_llvm.rs`). Le stub construit sans `--features llvm` (480 Ko) ne peut
+RIEN compiler : il était livré dans le stage alors que `setup_core` ne
+l'installe pas = fichier mort et trompeur. **Retiré de `build-linux.sh`.**
+La feature `llvm` ne compile pas sur cette machine
+(`inkwell_internals` : « cannot produce proc-macro for this target »).
+- `llvm-windres rose/rose.rc --target=pe-x86-64 -O coff -o x.res` compile
+  sous Linux (rc=0, 113 300 o) : la vérification des `.rc` est possible sans
+  Windows. En revanche la cible `x86_64-pc-windows-msvc` NE COMPILE PAS ici
+  (`windows_compat.c` → `cc: unrecognized option '-m64'`).
+
+**PATH : trois bugs qui font échouer `rose` après installation.**
+1. LECTURE : `ligne.split_whitespace()` puis `parts[2..].join(" ")`
+   reconstruit de travers un chemin avec espace
+   (`C:\Program Files\Rose\bin`). → couper sur le TYPE
+   (`REG_EXPAND_SZ` / `REG_SZ`), jamais sur les espaces.
+2. FILTRE : `contains("\rose")` retirait AUSSI le bon dossier. → comparer
+   les derniers éléments normalisés.
+3. SUR-FILTRAGE : `avant == "rose"` retirait un dossier Rose LÉGITIME dès
+   qu'on installait ailleurs. Mesuré : gardés = `['C:\Windows\System32']`
+   seulement, le bon dossier PERDU. → ne retirer que si le dossier n'a plus
+   `rose.exe` / `rose` (Rose mort), ou s'il est le dossier courant.
+4. Le même bug de LECTURE existait dans `desinstaller()` : corrigé aussi.
+5. Après écriture, `verifier_path()` RELIT le registre et CONFIRME la
+   présence de `bin\` : écrire la clé ne prouve rien.
+6. Écrire `HKCU\Environment\Path` ne met PAS à jour les processus déjà
+   lancés (VS Code ouvert avant l'installation dit « rose non reconnu »).
+   Le code diffuse `WM_SETTINGCHANGE` ; pour les shells déjà ouverts il faut
+   relancer la session ou `set PATH=%PATH%;<bin>`.
+
+### FFT de Fermat — MESURÉE PUIS REJETÉE (16/11)
+
+⚠⚠⚠ GMP bat notre NTT parce que **ses papillons n'ont AUCUNE
+multiplication modulaire** : il travaille modulo 2^64+1, où 2^64 ≡ −1,
+donc multiplier par 2^k est une ROTATION (décalage + soustraction).
+
+**LE GAIN ARITHMÉTIQUE EST RÉEL** (mesuré) :
+
+| Opération | Coût |
+|---|---|
+| Montgomery (1 multiplication modulaire) | 1,86 ns |
+| Fermat u64 : (add, rot, sub) | 1,74 ns pour 3 op → **0,58 ns/op** |
+
+Soit **3,2× plus rapide par opération**.
+
+**LES FORMULES EXACTES** (vérifiées sur 300 000 opérations, en u64 pur) :
+
+    fadd : (s, d) = a + b ; si d → s − 1   (car 2^64 ≡ −1)
+    fsub : (d, e) = a − b ; si e → d + 1   (car il faut ajouter F = 2^64+1)
+    frot : bas = a << k ; haut = a >> (64−k) ;
+           (d, e) = bas − haut ; si e → d + 1
+
+⚠ **LA REPRÉSENTATION EST AMBIGUË SUR DEUX RÉSIDUS** :
+  • le résidu F ≡ 0 s'écrit 0 (indistinguable de zéro) ;
+  • le résidu F−1 = 2^64 ≡ −1 n'a AUCUN représentant en u64.
+Acceptable pour la convolution (les coefficients restent ≪ F).
+
+⚠⚠⚠ **MAIS LA FFT EST IMPOSSIBLE — ET C'EST RÉDHIBITOIRE** :
+
+    2^64 + 1 = 641 · 6700417     ← n'est PAS premier
+
+Ce n'est donc pas un corps. L'exposant du groupe multiplicatif est
+λ = lcm(640, 6700416) = 33 502 080, dont la **2-adicité n'est que 7**.
+Il n'existe donc **aucune racine d'ordre 2^m pour m > 7** dans
+Z/(2^64+1). Vérifié : g^(2^64) ≠ 1 pour g = 3, 5, 7, 11, 13, 17, 19, 23.
+
+⚠ GMP ne fait PAS une FFT de longueur 2^m sur 2^64+1 : il fait de la
+**multiplication par BLOCS** (Schönhage-Strassen simplifié), où les
+twiddles sont des rotations appliquées à des blocs de 64 bits. C'est un
+algorithme MULTI-DIMENSIONNEL, pas une NTT de longueur 2^m : le
+réimplanter demande de repenser toute la structure.
+
+**CONCLUSION** : ne pas retenter une « FFT de Fermat » dans notre
+architecture de NTT de longueur 2^m. Le gain arithmétique existe mais la
+structure ne s'y prête pas.
+
+### Ce qui a été essayé et ABANDONNÉ (ne pas retenter sans preuve)
+
+- **RÉDUCTION DE BARRETT** : essayée pour remplacer `u128 % u64` dans la NTT.
+  REJETÉE : `μ = u64::MAX/m` ne couvre pas un produit de 124 bits (test rouge,
+  valeurs énormes). Mesuré par ailleurs : `% u128` n'est que **1,8×** plus
+  lent qu'un `% u64` (3,0 ms contre 1,7 ms pour 1M opérations) — ce n'est PAS
+  le goulot de la NTT.
+- **MONTGOMERY** : rejeté par calcul — deux multiplications 64×64 + décalage
+  coûtent plus que le `% u128` qu'il évite, vu le facteur 1,8 ci-dessus.
+- **UNE SEULE TRANSFORMÉE PAR MODULE** (c = a + i·b, i² = −1) : DEUX formes
+  essayées, toutes deux FAUSSES (tests rouges) :
+  1. « c ← c² puis NTT inverse, partie imaginaire » : la reconstruction par
+     `c[(n−k)%n]` est fausse ;
+  2. « symétrie hermitienne A[k] = (C[k]+C[n−k])/2 » : **ne s'applique pas** —
+     la symétrie hermitienne suppose des coefficients RÉELS, alors qu'ici x
+     et y sont des entiers mod m (le corps fini n'a pas de conjugaison).
+  On garde donc 6 NTT (3 par module) : c'est incompressible.
+- **PARALLÉLISATION DES PUISSANCES p^e**, première tentative : mesuré 904–941
+  ms avec, 906–920 ms sans — aucun gain net. ⚠ Ce n'était VRAI qu parce
+  que le temps était alors dominé par l'arbre (906 ms) ; une fois l'arbre
+  accéléré, les p^e pesaient 39-50 ms et la parallélisation devenait
+  utile — mais il fallait une répartition par POIDS (voir plus bas).
+- **SEUIL NTT BALAYÉ** (1 000 000!, mesuré) : 2,05 M bits → 1568 ms ;
+  4,1 M → 1226 ; 6,14 M → 1024 ; 9,2 M → 1053 ; 16,4 M → **907** ;
+  32,7 M → 900–941 (variance) ; ∞ → 912. Le meilleur stable est **16,4 M**.
+  ⚠ Ce balayage est PÉRIMÉ : la NTT a été réécrite (Montgomery + DIF/DIT +
+  parallèle + four-step). Le nouveau seuil est **1,02 M bits** (balayé :
+  0,26 M → 252 ms ; 0,52 → 252 ; 0,79 → 244 ; **1,02 → 260** ; 1,54 → 249 ;
+  3,07 → 307).
+- **BARRETT** pour la multiplication modulaire : 8,26 ns/op contre 0,96
+  pour Montgomery → 8,6× plus lent (l'estimation par `f64` est fausse).
+- **MONTGOMERY, première tentative (rejetée à tort)** : l'analyse de coût
+  disait « le `% u128` n'est que 1,8× plus lent qu'un `% u64`, donc
+  Montgomery ne gagne pas ». La MESURE montre l'inverse : `% u128` =
+  1,68 ns/op, Montgomery = 0,96 ns/op → **1,74× de gain**.
+- **PARALLÉLISATION DES PUISSANCES p^e** : acceptée, puis mesurée à 39-50 ms
+  séquentiels (~10 % du total) → parallélisée entre cœurs (l'ordre des
+  facteurs n'importe pas, l'arbre trie de toute façon).
+  ⚠ MAIS la répartition par TRANCHES CONTIGUËS ne gagnait rien (36 ms
+  parallèles contre 39 ms séquentiels) : les puissances sont TRÈS
+  déséquilibrées (2^999994 = 1 Mbit, 3^499996 = 792 Kbit, puis tout petit).
+  → répartition par POIDS (LPT) : on estime le poids (n/p)·log₂p et on
+  place les plus lourdes d'abord sur le cœur le moins chargé. Gain :
+  224 → 200 ms sur le calcul total.
+- **ARBRE « APPARIEMENT ADJACENT »** (l'ancien) : pathologiquement
+  déséquilibré (2^999994 = 1 Mbit restait en tête : niveau 0 = 1 Mbit,
+  niveau 16 = 18,2 Mbit) → remplacé par la fusion des deux plus petits
+  (Huffman) : 2 172 → 1 158 ms sur l'arbre seul.
+- **DIVISION RAPIDE DE NEWTON** : correcte mais 25× plus lente que Knuth
+  (le nôtre utilise une échelle FIXE de 2n limbs à chaque itération :
+  O(M(n)·log n) au lieu de O(M(n)). Une version à précision doublée reste
+  à écrire.
+- **TOOM-COOK / KARATSUBA maison** : inutiles, `num-bigint` fait déjà
+  école → Half-Karatsuba → Karatsuba → Toom-3 **en place**, et le sien est
+  4× plus rapide que le nôtre (il n'alloue pas de vecteurs
+  intermédiaires).
+
+
+- **Inverse de Newton pour la division** : désormais CORRECT
+  (`div_rem_newton`, testé 40→1000 limbs contre num-bigint) MAIS **25× PLUS
+  LENT** que num-bigint à toutes les tailles mesurées :
+  40 limbs → 2,9 µs (Newton gagne), 100 → 113 µs vs 4,6 µs,
+  1000 → 3,92 ms vs 169 µs, 20000 → 491 ms vs 18,2 ms.
+  → `div_rem` délègue à `num-bigint`. La version Newton est conservée
+  (`#[allow(dead_code)]`) pour un futur chantier « division en place ».
+- **Les pièges de l'inverse de Newton** (trois essais ratés avant) :
+  1. `v ← v + (B^p − d·v)·v/B^p` **NE CONVERGE PAS** (l'écart ne bouge pas).
+     La bonne itération est `v ← ⌊v·(2·B^p − d·v)/B^p⌋`.
+  2. Tronquer `d·v` à p limbs **fausse le quotient** : produit COMPLET.
+  3. Le ré-échelonnage entre paliers est `(m2−m)` LIMBS, pas `2(m2−m)`.
+  4. L'amorçage `⌊(B²−1)/d_top⌋ · B^(n−1)` (le décalage est indispensable).
+  5. Une échelle FIXE (sans paliers) est exacte mais **catastrophique** :
+     40,9 s pour la conversion de 1M! contre 2,87 s.
+- **Burnikel-Ziegler** : récursion infinie quand le demi-limb ne décroît plus.
+- **Conversion décimale maison** : `num-bigint` fait déjà le même découpage
+  récursif (`to_radix_digits_le_divide_and_conquer`) ; notre version est plus
+  lente (3,07 s contre 2,88 s). ⚠ Piège : diviser par 10⁹ à chaque niveau fait
+  600 000 niveaux de récursion → **SIGABRT** (pile).
+- Le goulot réel de la conversion est la **division**. L'inverse de Newton
+  est maintenant CORRECT mais plus LENT que Knuth de num-bigint (25×) :
+  le chemin pour battre GMP passe par une division EN PLACE, pas par Newton.
+
+## Bench comparatif entre langages
+
+`bench/suite/bench_factorielles.sh [N]` compare Rose (num-bigint), Rose
+(+GMP), GMP/C (`bench/suite/fact_gmp.c`) et Python sur les mêmes opérations.
+Ordre de grandeur à N = 100 000 : Rose bat Python de 3× à 60× et Rust pur de
+1,4× ; reste à ~2× de GMP/C. À `1 000 000!` : Rose 906 ms, Rust pur 2 231 ms,
+GMP/C 173 ms.
+
+## Marqueur LaTeX par ligne : `%%`
+
+- Une ligne qui **commence** par `%%` (à blanc près) est une annotation TeX,
+  ignorée par le lexer comme un commentaire — le programme reste EXÉCUTABLE.
+- `rose latex prog.rose` rend TOUT le programme ; `rose latex prog.rose
+  --lignes` (ou `-l`) ne rend QUE les lignes `%%`, séparées par `\\`.
+- ⚠ Le lexer doit reconnaître `%%` EN DÉBUT DE LIGNE (`i == 0` ou précédé de
+  `\n`) : `%` est l'opérateur modulo en Rose, et sans ce cas le programme est
+  rejeté (« Attente d'une expression, trouvé '%' »).
+- La super-factorielle `n$` s'affiche `\operatorname{sf}(n)` en LaTeX : `$`
+  est le délimiteur des maths, `3\$` se lirait comme un prix.
 
 ## Style
 
